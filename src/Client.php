@@ -6,13 +6,17 @@ namespace ImpulseMail\Sdk;
 
 use InvalidArgumentException;
 use JsonException;
+use RuntimeException;
 
 final class Client
 {
     private const DEFAULT_TIMEOUT_MS = 30000;
-    private const SDK_USER_AGENT = 'impulsemail-php/0.1.0';
+    private const SDK_USER_AGENT = 'impulsemail-php/0.1.1';
 
-    private string $apiKey;
+    /** @var \WeakMap<object, string>|null Stored off-instance keyed by an empty token object so var_export()/serialize() never expose the key while __clone() can safely copy it. */
+    private static ?\WeakMap $keyStore = null;
+
+    private object $keyToken;
     private string $baseUrl;
     private int $timeoutMs;
     /** @var callable|null */
@@ -20,10 +24,12 @@ final class Client
     /** @var array<string, string> */
     private array $defaultHeaders;
 
-    public readonly Emails $emails;
-    public readonly Templates $templates;
-    public readonly Domains $domains;
-    public readonly Webhooks $webhooks;
+    // Non-readonly so __clone() can safely rebind sub-services on PHP 8.1 and 8.2
+    // as well as PHP 8.3+ (PHP 8.1/8.2 forbid modifying readonly properties in __clone).
+    public Emails $emails;
+    public Templates $templates;
+    public Domains $domains;
+    public Webhooks $webhooks;
 
     /**
      * @param string|null $apiKey Bearer API key (falls back to IMPULSEMAIL_API_KEY).
@@ -34,11 +40,13 @@ final class Client
      * @param array<string, string> $defaultHeaders Additional headers merged into every request.
      */
     public function __construct(
+        #[\SensitiveParameter]
         ?string $apiKey = null,
         ?string $baseUrl = null,
         int $timeoutMs = self::DEFAULT_TIMEOUT_MS,
         ?callable $transport = null,
         array $defaultHeaders = [],
+        bool $allowInsecureHttp = false,
     ) {
         $resolvedKey = trim((string) ($apiKey ?? (getenv('IMPULSEMAIL_API_KEY') ?: '')));
         $resolvedUrl = trim((string) ($baseUrl ?? (getenv('IMPULSEMAIL_BASE_URL') ?: '')));
@@ -50,8 +58,12 @@ final class Client
             throw new InvalidArgumentException('API key is required (pass $apiKey or set IMPULSEMAIL_API_KEY)');
         }
 
-        $this->apiKey = $resolvedKey;
-        $this->baseUrl = self::normalizeBaseUrl($resolvedUrl);
+        if (self::$keyStore === null) {
+            self::$keyStore = new \WeakMap();
+        }
+        $this->keyToken = new \stdClass();
+        self::$keyStore[$this->keyToken] = $resolvedKey;
+        $this->baseUrl = self::normalizeBaseUrl($resolvedUrl, $allowInsecureHttp);
         $this->timeoutMs = $timeoutMs;
         $this->transport = $transport;
         $this->defaultHeaders = $defaultHeaders;
@@ -62,6 +74,41 @@ final class Client
         $this->webhooks = new Webhooks();
     }
 
+    public function __clone(): void
+    {
+        $existingKey = (self::$keyStore !== null && isset($this->keyToken))
+            ? (self::$keyStore[$this->keyToken] ?? '')
+            : '';
+        if (self::$keyStore === null) {
+            self::$keyStore = new \WeakMap();
+        }
+        $this->keyToken = new \stdClass();
+        if ($existingKey !== '') {
+            self::$keyStore[$this->keyToken] = $existingKey;
+        }
+        $this->emails = new Emails($this);
+        $this->templates = new Templates($this);
+        $this->domains = new Domains($this);
+        $this->webhooks = new Webhooks();
+    }
+
+    /** @param array<string, mixed> $data */
+    public function __unserialize(array $data): void
+    {
+        throw new RuntimeException('ImpulseMail\\Sdk\\Client cannot be unserialized because API credentials are not serializable.');
+    }
+
+    /** @return array<string, mixed> */
+    public function __debugInfo(): array
+    {
+        return [
+            'apiKey'         => '[REDACTED]',
+            'baseUrl'        => $this->baseUrl,
+            'timeoutMs'      => $this->timeoutMs,
+            'defaultHeaders' => array_keys($this->defaultHeaders),
+        ];
+    }
+
     /**
      * @param array<string, mixed>|null $body
      * @param array<string, string> $extraHeaders
@@ -69,11 +116,17 @@ final class Client
      */
     public function request(string $method, string $path, ?array $body = null, array $extraHeaders = []): array
     {
+        $apiKey = (self::$keyStore !== null && isset($this->keyToken))
+            ? (self::$keyStore[$this->keyToken] ?? '')
+            : '';
+        if ($apiKey === '') {
+            throw new RuntimeException('API key is missing for this Client instance.');
+        }
         $url = $this->baseUrl . $path;
         $headers = array_merge(
             [
                 'Accept' => 'application/json',
-                'Authorization' => 'Bearer ' . $this->apiKey,
+                'Authorization' => 'Bearer ' . $apiKey,
                 'User-Agent' => self::SDK_USER_AGENT,
             ],
             $this->defaultHeaders,
@@ -191,11 +244,23 @@ final class Client
         ];
     }
 
-    private static function normalizeBaseUrl(string $rawUrl): string
+    private static function normalizeBaseUrl(string $rawUrl, bool $allowInsecureHttp = false): string
     {
         $clean = rtrim(trim($rawUrl), '/');
         if (str_ends_with($clean, '/v1')) {
             $clean = rtrim(substr($clean, 0, -3), '/');
+        }
+        $parts = @parse_url($clean);
+        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            throw new InvalidArgumentException('Invalid baseUrl: ' . $clean);
+        }
+        $scheme = strtolower((string) $parts['scheme']);
+        $host = strtolower(trim((string) $parts['host'], '[]'));
+        $isLoopback = in_array($host, ['localhost', '127.0.0.1', '::1'], true);
+        if ($scheme !== 'https') {
+            if (!($scheme === 'http' && ($isLoopback || $allowInsecureHttp))) {
+                throw new InvalidArgumentException('baseUrl must use https:// (pass $allowInsecureHttp = true only for local development)');
+            }
         }
         return $clean;
     }

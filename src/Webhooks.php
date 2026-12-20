@@ -41,25 +41,24 @@ final class Webhooks
         int $toleranceSeconds = self::DEFAULT_TOLERANCE_SECONDS,
         ?int $now = null,
     ): bool {
-        if ($secret === '' || !str_starts_with($signature, self::SIGNATURE_PREFIX)) {
+        $trimmedSig = trim($signature);
+        if ($secret === '' || !str_starts_with($trimmedSig, self::SIGNATURE_PREFIX)) {
             return false;
         }
         $ts = self::parseTimestamp($timestamp);
         if ($ts === null) {
             return false;
         }
-        if ($toleranceSeconds < 0) {
+        if ($toleranceSeconds <= 0) {
             return false;
         }
-        if ($toleranceSeconds > 0) {
-            $current = $now ?? time();
-            if (abs($current - $ts) > $toleranceSeconds) {
-                return false;
-            }
+        $current = $now ?? time();
+        if (abs($current - $ts) > $toleranceSeconds) {
+            return false;
         }
 
         $expected = self::sign($rawBody, $ts, $secret);
-        return hash_equals($expected, trim($signature));
+        return hash_equals($expected, $trimmedSig);
     }
 
     /**

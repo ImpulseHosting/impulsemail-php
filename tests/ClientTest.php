@@ -340,4 +340,64 @@ final class ClientTest extends BaseTestCase
         $client = $this->makeClient([]);
         $this->assertTrue($client->webhooks->verify($rawBody, $now, $sig, $secret, 300, $now));
     }
+
+    public function testClonePreservesApiKeyAndUnserializeAndMissingKeyThrow(): void
+    {
+        $capturedAuth = '';
+        $client = new Client(
+            'imk_clone_secret_987654',
+            'https://api.example.test',
+            30000,
+            function (string $method, string $url, array $headers, ?string $body) use (&$capturedAuth): array {
+                $capturedAuth = (string) ($headers['Authorization'] ?? '');
+                return ['status' => 200, 'body' => '{"domains":[],"total":0}'];
+            }
+        );
+
+        // Cloned client preserves the API key, rebinds sub-services cleanly without
+        // modifying readonly properties (PHP 8.1/8.2 compatible), and still redacts print_r.
+        $refClient = new \ReflectionClass(Client::class);
+        foreach (['emails', 'templates', 'domains', 'webhooks'] as $prop) {
+            $this->assertFalse(
+                $refClient->getProperty($prop)->isReadOnly(),
+                "Client::\${$prop} must not be readonly so __clone() works on PHP 8.1 and 8.2"
+            );
+        }
+        $cloned = clone $client;
+        $this->assertTrue($cloned->domains !== $client->domains, 'cloned client must rebind sub-services');
+        $cloned->domains->list();
+        $this->assertSame('Bearer imk_clone_secret_987654', $capturedAuth);
+        $this->assertFalse(str_contains(print_r($cloned, true), 'imk_clone_secret_987654'));
+
+        // Unserializing a serialized client (without Closure transport) must throw RuntimeException
+        $plainClient = new Client('imk_serialize_secret_12345', 'https://api.example.test');
+        $serialized = serialize($plainClient);
+        $this->assertFalse(str_contains($serialized, 'imk_serialize_secret_12345'));
+        $threwUnserialize = false;
+        try {
+            unserialize($serialized);
+        } catch (\RuntimeException $e) {
+            $threwUnserialize = true;
+        }
+        $this->assertTrue($threwUnserialize, 'unserialize(Client) must throw RuntimeException');
+
+        // A Client constructed without constructor (no WeakMap entry) must throw instead of sending empty Bearer
+        $ref = new \ReflectionClass(Client::class);
+        /** @var Client $ghost */
+        $ghost = $ref->newInstanceWithoutConstructor();
+        $threwMissing = false;
+        try {
+            $ghost->request('GET', '/domains');
+        } catch (\RuntimeException $e) {
+            $threwMissing = str_contains($e->getMessage(), 'API key');
+        }
+        $this->assertTrue($threwMissing, 'Client with missing WeakMap key must throw RuntimeException');
+
+        // Trimmed signature verification tolerates surrounding whitespace
+        $wsSecret = 'whsec_trim_test';
+        $wsBody = '{"type":"delivered"}';
+        $wsNow = 1765000000;
+        $wsSig = Webhooks::sign($wsBody, $wsNow, $wsSecret);
+        $this->assertTrue(Webhooks::verify($wsBody, $wsNow, "  {$wsSig}  ", $wsSecret, 300, $wsNow));
+    }
 }
