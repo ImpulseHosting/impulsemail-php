@@ -11,7 +11,7 @@ use RuntimeException;
 final class Client
 {
     private const DEFAULT_TIMEOUT_MS = 30000;
-    private const SDK_USER_AGENT = 'impulsemail-php/0.1.1';
+    private const SDK_USER_AGENT = 'impulsemail-php/0.2.0';
 
     /** @var \WeakMap<object, string>|null Stored off-instance keyed by an empty token object so var_export()/serialize() never expose the key while __clone() can safely copy it. */
     private static ?\WeakMap $keyStore = null;
@@ -30,6 +30,15 @@ final class Client
     public Templates $templates;
     public Domains $domains;
     public Webhooks $webhooks;
+    public Events $events;
+    public Suppressions $suppressions;
+    public Dmarc $dmarc;
+    public Settings $settings;
+    public Reports $reports;
+    public Testing $testing;
+    public Credentials $credentials;
+    public Inbound $inbound;
+    public Team $team;
 
     /**
      * @param string|null $apiKey Bearer API key (falls back to IMPULSEMAIL_API_KEY).
@@ -68,10 +77,7 @@ final class Client
         $this->transport = $transport;
         $this->defaultHeaders = $defaultHeaders;
 
-        $this->emails = new Emails($this);
-        $this->templates = new Templates($this);
-        $this->domains = new Domains($this);
-        $this->webhooks = new Webhooks();
+        $this->bindServices();
     }
 
     public function __clone(): void
@@ -86,10 +92,24 @@ final class Client
         if ($existingKey !== '') {
             self::$keyStore[$this->keyToken] = $existingKey;
         }
+        $this->bindServices();
+    }
+
+    private function bindServices(): void
+    {
         $this->emails = new Emails($this);
         $this->templates = new Templates($this);
         $this->domains = new Domains($this);
-        $this->webhooks = new Webhooks();
+        $this->webhooks = new Webhooks($this);
+        $this->events = new Events($this);
+        $this->suppressions = new Suppressions($this);
+        $this->dmarc = new Dmarc($this);
+        $this->settings = new Settings($this);
+        $this->reports = new Reports($this);
+        $this->testing = new Testing($this);
+        $this->credentials = new Credentials($this);
+        $this->inbound = new Inbound($this);
+        $this->team = new Team($this);
     }
 
     /** @param array<string, mixed> $data */
@@ -107,6 +127,80 @@ final class Client
             'timeoutMs'      => $this->timeoutMs,
             'defaultHeaders' => array_keys($this->defaultHeaders),
         ];
+    }
+
+    /**
+     * Check gateway health (`GET /healthz`).
+     *
+     * @return array<string, mixed>
+     */
+    public function health(): array
+    {
+        return $this->request('GET', '/healthz');
+    }
+
+    public static function safePathSegment(string $value, string $label = 'id'): string
+    {
+        $clean = trim($value);
+        if (
+            $clean === ''
+            || strlen($clean) > 254
+            || str_contains($clean, '..')
+            || str_contains($clean, '/')
+            || str_contains($clean, '\\')
+            || preg_match('/[\x00-\x1f\x7f]/', $clean) === 1
+        ) {
+            throw new InvalidArgumentException('Invalid ' . $label);
+        }
+        return rawurlencode($clean);
+    }
+
+    public static function safeDomain(string $domain): string
+    {
+        $clean = strtolower(rtrim(trim($domain), '.'));
+        if (
+            $clean === ''
+            || strlen($clean) > 253
+            || str_contains($clean, '..')
+            || str_contains($clean, '/')
+            || str_contains($clean, '\\')
+            || preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/', $clean) !== 1
+        ) {
+            throw new InvalidArgumentException('Invalid domain name');
+        }
+        return rawurlencode($clean);
+    }
+
+    public static function safeIntId(int|string $id, string $label = 'id'): string
+    {
+        if (is_int($id)) {
+            if ($id <= 0) {
+                throw new InvalidArgumentException('Invalid ' . $label);
+            }
+            return (string) $id;
+        }
+        $clean = trim($id);
+        if (preg_match('/^[1-9]\d*$/', $clean) !== 1) {
+            throw new InvalidArgumentException('Invalid ' . $label);
+        }
+        return $clean;
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     */
+    public static function buildQuery(array $params): string
+    {
+        $filtered = [];
+        foreach ($params as $k => $v) {
+            if ($v !== null && $v !== '') {
+                $filtered[(string) $k] = is_bool($v) ? ($v ? 'true' : 'false') : (string) $v;
+            }
+        }
+        if ($filtered === []) {
+            return '';
+        }
+        return '?' . http_build_query($filtered, '', '&', PHP_QUERY_RFC3986);
     }
 
     /**
@@ -137,7 +231,7 @@ final class Client
         if ($body !== null) {
             $headers['Content-Type'] = 'application/json';
             try {
-                $encodedBody = json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                $encodedBody = json_encode($body === [] ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             } catch (JsonException $e) {
                 throw new InvalidArgumentException('Failed to JSON-encode request payload: ' . $e->getMessage(), 0, $e);
             }
@@ -203,6 +297,7 @@ final class Client
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_HTTPHEADER => $headerLines,
             CURLOPT_TIMEOUT_MS => max(1, $this->timeoutMs),
             CURLOPT_SSL_VERIFYPEER => true,

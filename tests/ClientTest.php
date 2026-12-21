@@ -357,7 +357,7 @@ final class ClientTest extends BaseTestCase
         // Cloned client preserves the API key, rebinds sub-services cleanly without
         // modifying readonly properties (PHP 8.1/8.2 compatible), and still redacts print_r.
         $refClient = new \ReflectionClass(Client::class);
-        foreach (['emails', 'templates', 'domains', 'webhooks'] as $prop) {
+        foreach (['emails', 'templates', 'domains', 'webhooks', 'events', 'suppressions', 'dmarc', 'settings', 'reports', 'testing', 'credentials', 'inbound', 'team'] as $prop) {
             $this->assertFalse(
                 $refClient->getProperty($prop)->isReadOnly(),
                 "Client::\${$prop} must not be readonly so __clone() works on PHP 8.1 and 8.2"
@@ -399,5 +399,249 @@ final class ClientTest extends BaseTestCase
         $wsNow = 1765000000;
         $wsSig = Webhooks::sign($wsBody, $wsNow, $wsSecret);
         $this->assertTrue(Webhooks::verify($wsBody, $wsNow, "  {$wsSig}  ", $wsSecret, 300, $wsNow));
+    }
+
+    public function testFullV11ApiParityAndUserAgent(): void
+    {
+        $ok = static fn (array $body = ['ok' => true]): array => ['status' => 200, 'body' => $body];
+        $client = $this->makeClient([
+            ['status' => 201, 'body' => ['domain' => 'example.com', 'list_unsub_mode' => 'oneclick']],
+            $ok(['domain' => 'example.com', 'verified' => true]),
+            $ok(['domain' => 'example.com', 'is_default' => true]),
+            $ok(['domain' => 'example.com', 'verified' => true]),
+            $ok(['domain' => 'example.com', 'audit' => ['score' => 95]]),
+            $ok(['domain' => 'example.com', 'enabled' => true]),
+            $ok(['domain' => 'example.com', 'deleted' => true]),
+            $ok(['domain' => 'example.com', 'deleted' => true]),
+            $ok(['webhooks' => [['id' => 7]], 'total' => 1]),
+            ['status' => 201, 'body' => ['id' => 7, 'secret' => 'whsec_new']],
+            $ok(['id' => 7]),
+            $ok(['id' => 7, 'events' => ['bounced']]),
+            $ok(['id' => 7, 'delivered' => true, 'status_code' => 200]),
+            $ok(['deliveries' => [['id' => 91]], 'total' => 1]),
+            $ok(['ok' => true, 'delivery_id' => 92]),
+            $ok(['ok' => true]),
+            $ok(['id' => 7, 'deleted' => true]),
+            $ok(['events' => [['event_uid' => 'ev_1']]]),
+            $ok(['suppressions' => [['email' => 'bad@example.org']]]),
+            ['status' => 201, 'body' => ['email' => 'bad@example.org', 'suppressed' => true]],
+            $ok(['email' => 'bad@example.org', 'deleted' => true]),
+            $ok(['total_reports' => 3]),
+            $ok(['track_opens' => true, 'track_clicks' => false]),
+            $ok(['track_opens' => false, 'track_clicks' => true]),
+            $ok(['days' => 30, 'totals' => ['delivered' => 98]]),
+            $ok(['days' => 7, 'series' => [['delivered' => 42]]]),
+            $ok(['domain' => 'example.com', 'score' => 92]),
+            $ok(['credentials' => [['id' => 12]]]),
+            ['status' => 201, 'body' => ['id' => 13, 'secret' => 'imk_new']],
+            $ok(['id' => 13, 'revoked' => true]),
+            $ok(['routes' => [['domain' => 'example.com']]]),
+            $ok(['domain' => 'example.com', 'enabled' => true]),
+            $ok(['domain' => 'example.com', 'deleted' => true]),
+            $ok(['members' => [['id' => 5, 'role' => 'developer']]]),
+            ['status' => 201, 'body' => ['id' => 6, 'role' => 'admin']],
+            $ok(['id' => 6, 'role' => 'viewer']),
+            $ok(['id' => 6, 'removed' => true]),
+            $ok(['ok' => true, 'status' => 'healthy']),
+        ]);
+
+        // Domains
+        $res = $client->domains->create('Example.COM.', 'oneclick');
+        $this->assertSame('impulsemail-php/0.2.0', $this->lastRequest['headers']['User-Agent']);
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/domains', $this->lastRequest['url']);
+        $this->assertSame(['domain' => 'example.com', 'list_unsub_mode' => 'oneclick'], $this->lastRequest['body']);
+        $this->assertSame('example.com', $res['domain']);
+
+        $client->domains->get('example.com');
+        $this->assertSame('https://mail.example.com/v1/domains/example.com', $this->lastRequest['url']);
+
+        $client->domains->update('example.com', ['list_unsub_mode' => 'mailto', 'is_default' => true]);
+        $this->assertSame('PATCH', $this->lastRequest['method']);
+        $this->assertSame(['list_unsub_mode' => 'mailto', 'is_default' => true], $this->lastRequest['body']);
+
+        $client->domains->verify('example.com');
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/domains/example.com/verify', $this->lastRequest['url']);
+
+        $client->domains->audit('example.com');
+        $this->assertSame('GET', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/domains/example.com/audit', $this->lastRequest['url']);
+
+        $client->domains->bimiGet('example.com');
+        $this->assertSame('GET', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/domains/example.com/bimi', $this->lastRequest['url']);
+
+        $client->domains->bimiDelete('example.com');
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/domains/example.com/bimi', $this->lastRequest['url']);
+
+        $client->domains->delete('example.com');
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/domains/example.com', $this->lastRequest['url']);
+
+        // Webhooks
+        $client->webhooks->list();
+        $this->assertSame('https://mail.example.com/v1/webhooks', $this->lastRequest['url']);
+
+        $client->webhooks->create('https://hooks.example.com/ev', ['delivered', 'bounced']);
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame(['url' => 'https://hooks.example.com/ev', 'events' => ['delivered', 'bounced']], $this->lastRequest['body']);
+
+        $client->webhooks->get(7);
+        $this->assertSame('https://mail.example.com/v1/webhooks/7', $this->lastRequest['url']);
+
+        $client->webhooks->update(7, ['events' => ['bounced']]);
+        $this->assertSame('PATCH', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/webhooks/7', $this->lastRequest['url']);
+
+        $client->webhooks->test(7, 'delivered');
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/webhooks/7/test', $this->lastRequest['url']);
+        $this->assertSame(['event_type' => 'delivered'], $this->lastRequest['body']);
+
+        $client->webhooks->listDeliveries(7, 25);
+        $this->assertSame('GET', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/webhooks/7/deliveries?limit=25', $this->lastRequest['url']);
+
+        $client->webhooks->replayDelivery(91);
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/webhooks/deliveries/91/replay', $this->lastRequest['url']);
+
+        $client->webhooks->replayEvent(7, 'ev_1');
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/webhooks/7/replay-event', $this->lastRequest['url']);
+        $this->assertSame(['event_uid' => 'ev_1'], $this->lastRequest['body']);
+
+        $client->webhooks->delete(7);
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/webhooks/7', $this->lastRequest['url']);
+
+        // Events
+        $client->events->list([
+            'type' => 'bounced',
+            'domain' => 'example.com',
+            'recipient' => 'bad@example.org',
+            'message_uid' => 'm_1',
+            'tag' => 'campaign:promo',
+            'limit' => 50,
+            'cursor' => 10,
+        ]);
+        $this->assertSame(
+            'https://mail.example.com/v1/events?type=bounced&domain=example.com&recipient=bad%40example.org&message_uid=m_1&tag=campaign%3Apromo&limit=50&cursor=10',
+            $this->lastRequest['url'],
+        );
+
+        // Suppressions
+        $client->suppressions->list(['search' => 'bad@', 'limit' => 20, 'cursor' => 0]);
+        $this->assertSame('https://mail.example.com/v1/suppressions?search=bad%40&limit=20&cursor=0', $this->lastRequest['url']);
+
+        $client->suppressions->add('bad@example.org', 'manual');
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame(['email' => 'bad@example.org', 'reason' => 'manual'], $this->lastRequest['body']);
+
+        $client->suppressions->remove('bad@example.org');
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/suppressions/bad%40example.org', $this->lastRequest['url']);
+
+        // DMARC
+        $client->dmarc->reports(['domain' => 'example.com', 'days' => 14, 'limit' => 30]);
+        $this->assertSame('https://mail.example.com/v1/dmarc/reports?domain=example.com&days=14&limit=30', $this->lastRequest['url']);
+
+        // Settings
+        $client->settings->getTracking();
+        $this->assertSame('https://mail.example.com/v1/settings/tracking', $this->lastRequest['url']);
+
+        $client->settings->updateTracking(['track_opens' => false, 'track_clicks' => true, 'tracking_domain' => 't.example.com']);
+        $this->assertSame('PATCH', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/settings/tracking', $this->lastRequest['url']);
+
+        // Reports
+        $client->reports->summary(['days' => 30, 'domain' => 'example.com']);
+        $this->assertSame('https://mail.example.com/v1/reports/summary?days=30&domain=example.com', $this->lastRequest['url']);
+
+        $client->reports->charts(['days' => 7, 'domain' => 'example.com', 'tag' => 'env:prod']);
+        $this->assertSame('https://mail.example.com/v1/reports/charts?days=7&domain=example.com&tag=env%3Aprod', $this->lastRequest['url']);
+
+        // Testing
+        $client->testing->audit('Example.COM.');
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/testing/audit', $this->lastRequest['url']);
+        $this->assertSame(['domain' => 'example.com'], $this->lastRequest['body']);
+
+        // Credentials
+        $client->credentials->list();
+        $this->assertSame('https://mail.example.com/v1/credentials', $this->lastRequest['url']);
+
+        $client->credentials->create(['kind' => 'api', 'scope' => 'send', 'label' => 'Worker']);
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame(['kind' => 'api', 'scope' => 'send', 'label' => 'Worker'], $this->lastRequest['body']);
+
+        $client->credentials->revoke(13);
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/credentials/13', $this->lastRequest['url']);
+
+        // Inbound
+        $client->inbound->list();
+        $this->assertSame('https://mail.example.com/v1/inbound', $this->lastRequest['url']);
+
+        $client->inbound->set('example.com', 'https://hooks.example.com/in', true);
+        $this->assertSame('PUT', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/inbound/example.com', $this->lastRequest['url']);
+        $this->assertSame(['webhook_url' => 'https://hooks.example.com/in', 'enabled' => true], $this->lastRequest['body']);
+
+        $client->inbound->delete('example.com');
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/inbound/example.com', $this->lastRequest['url']);
+
+        // Team
+        $client->team->list();
+        $this->assertSame('https://mail.example.com/v1/team', $this->lastRequest['url']);
+
+        $client->team->invite('new@example.com', 'admin', 'Ada');
+        $this->assertSame('POST', $this->lastRequest['method']);
+        $this->assertSame(['email' => 'new@example.com', 'role' => 'admin', 'display_name' => 'Ada'], $this->lastRequest['body']);
+
+        $client->team->updateRole(6, 'viewer');
+        $this->assertSame('PATCH', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/team/6', $this->lastRequest['url']);
+        $this->assertSame(['role' => 'viewer'], $this->lastRequest['body']);
+
+        $client->team->remove(6);
+        $this->assertSame('DELETE', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/v1/team/6', $this->lastRequest['url']);
+
+        // Health
+        $h = $client->health();
+        $this->assertSame('GET', $this->lastRequest['method']);
+        $this->assertSame('https://mail.example.com/healthz', $this->lastRequest['url']);
+        $this->assertTrue($h['ok']);
+    }
+
+    public function testRejectsPathTraversalAndInvalidSegments(): void
+    {
+        $client = $this->makeClient([]);
+        $badCalls = [
+            fn () => $client->domains->get('../etc/passwd'),
+            fn () => $client->domains->bimiGet('evil.com/../../x'),
+            fn () => $client->suppressions->remove('../admin'),
+            fn () => $client->templates->get('foo/bar'),
+            fn () => $client->emails->get("..\\secret"),
+            fn () => $client->webhooks->get('../1'),
+            fn () => $client->webhooks->get(0),
+            fn () => $client->webhooks->replayDelivery(-5),
+            fn () => $client->credentials->revoke('1/2'),
+            fn () => $client->team->remove('0'),
+            fn () => $client->inbound->delete('../bad'),
+        ];
+        foreach ($badCalls as $idx => $fn) {
+            $threw = false;
+            try {
+                $fn();
+            } catch (InvalidArgumentException) {
+                $threw = true;
+            }
+            $this->assertTrue($threw, "Expected InvalidArgumentException for bad call #{$idx}");
+        }
     }
 }

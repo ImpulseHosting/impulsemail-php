@@ -1,6 +1,6 @@
 # `impulsemail/impulsemail-php` (PHP 8.1+)
 
-Official **zero-dependency** PHP 8.1+ SDK for the [ImpulseMail](https://impulsemail.io) transactional email REST API (11 sending, scheduling, template, and domain endpoints) and constant-time HMAC-SHA256 webhook verification (`ext-curl` + `ext-json`). Defaults to `https://api.impulsemail.io` (override with `baseUrl` for self-hosted white-label ImpulseMail servers).
+Official **zero-dependency** PHP 8.1+ SDK (`v0.2.0`) for the full [ImpulseMail](https://impulsemail.io) v1.1 REST API (sending, scheduling, templates, domains & BIMI, webhooks & delivery replay, events, suppressions, DMARC, tracking settings, reports, deliverability testing, credentials, inbound routes, team RBAC, and health) plus constant-time HMAC-SHA256 webhook verification (`ext-curl` + `ext-json`). Defaults to `https://api.impulsemail.io` (override with `baseUrl` for self-hosted white-label ImpulseMail servers).
 
 - **Website & Pricing:** [impulsemail.io](https://impulsemail.io) · [Compare vs. Postmark / SendGrid / Mailgun](https://impulsemail.io/compare)
 - **Framework Guides:** [Laravel Setup](https://impulsemail.io/integrations/laravel) · [PHP & Symfony Mailer](https://impulsemail.io/integrations/php-symfony) · [WordPress & WooCommerce](https://impulsemail.io/integrations/wordpress)
@@ -40,18 +40,20 @@ echo $sent['message_uid'];
 
 ## API
 
-- `$client->emails->send(array $params)` — `POST /v1/send`
-- `$client->emails->batch(array $messages, ?string $idempotencyKey = null)` — `POST /v1/send/batch`
-- `$client->emails->get(string $messageUid)` — `GET /v1/messages/{messageUid}`
-- `$client->emails->cancel(string $messageUid)` — `DELETE /v1/messages/{messageUid}/schedule`
-- `$client->emails->resend(string $messageUid)` — `POST /v1/messages/{messageUid}/resend`
-- `$client->emails->listScheduled()` — `GET /v1/scheduled`
-- `$client->templates->list()` — `GET /v1/templates`
-- `$client->templates->get(string $slug)` — `GET /v1/templates/{slug}`
-- `$client->templates->save(string $slug, array $params)` — `POST /v1/templates`
-- `$client->templates->delete(string $slug)` — `DELETE /v1/templates/{slug}`
-- `$client->domains->list()` — `GET /v1/domains`
-- `$client->webhooks->verify(string $rawBody, string|int $timestamp, string $signature, string $secret, int $toleranceSeconds = 300)`
+- **Emails:** `$client->emails->send($params)`, `batch($messages, $idempotencyKey = null)`, `get($messageUid)`, `cancel($messageUid)`, `resend($messageUid)`, `listScheduled()`
+- **Templates:** `$client->templates->list()`, `get($slug)`, `save($slug, $params)`, `delete($slug)`
+- **Domains & BIMI:** `$client->domains->list()`, `create($domain, $listUnsubMode = null)`, `get($domain)`, `update($domain, $opts)`, `delete($domain)`, `verify($domain)`, `audit($domain)`, `bimiGet($domain)`, `bimiDelete($domain)`
+- **Webhooks:** `$client->webhooks->list()`, `create($url, $events = null)`, `get($id)`, `update($id, $opts)`, `delete($id)`, `test($id, $eventType = null)`, `listDeliveries($id, $limit = null)`, `replayDelivery($deliveryId)`, `replayEvent($id, $eventUid)`, `verify(...)`, `verifyHeaders(...)`, `sign(...)`
+- **Events:** `$client->events->list($params = [])` (`type`, `domain`, `recipient`, `message_uid`, `tag`, `limit`, `cursor`)
+- **Suppressions:** `$client->suppressions->list($params = [])`, `add($email, $reason = 'manual')`, `remove($email)`
+- **DMARC:** `$client->dmarc->reports($params = [])` (`domain`, `days`, `limit`)
+- **Settings:** `$client->settings->getTracking()`, `updateTracking($opts)`
+- **Reports:** `$client->reports->summary($params = [])`, `charts($params = [])`
+- **Testing:** `$client->testing->audit($domain)`
+- **Credentials:** `$client->credentials->list()`, `create($opts = [])`, `revoke($id)`
+- **Inbound:** `$client->inbound->list()`, `set($domain, $webhookUrl, $enabled = null)`, `delete($domain)`
+- **Team:** `$client->team->list()`, `invite($email, $role, $displayName = null)`, `updateRole($id, $role)`, `remove($id)`
+- **Health:** `$client->health()` (`GET /healthz`)
 
 ## Tests
 

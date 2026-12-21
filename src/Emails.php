@@ -52,7 +52,7 @@ final class Emails
      */
     public function get(string $messageUid): array
     {
-        return $this->client->request('GET', '/v1/messages/' . rawurlencode($messageUid));
+        return $this->client->request('GET', '/v1/messages/' . Client::safePathSegment($messageUid, 'message_uid'));
     }
 
     /**
@@ -62,7 +62,7 @@ final class Emails
      */
     public function cancel(string $messageUid): array
     {
-        return $this->client->request('DELETE', '/v1/messages/' . rawurlencode($messageUid) . '/schedule');
+        return $this->client->request('DELETE', '/v1/messages/' . Client::safePathSegment($messageUid, 'message_uid') . '/schedule');
     }
 
     /**
@@ -72,7 +72,7 @@ final class Emails
      */
     public function resend(string $messageUid): array
     {
-        return $this->client->request('POST', '/v1/messages/' . rawurlencode($messageUid) . '/resend');
+        return $this->client->request('POST', '/v1/messages/' . Client::safePathSegment($messageUid, 'message_uid') . '/resend');
     }
 
     /**

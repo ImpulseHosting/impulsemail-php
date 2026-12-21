@@ -27,7 +27,7 @@ final class Templates
      */
     public function get(string $slug): array
     {
-        return $this->client->request('GET', '/v1/templates/' . rawurlencode($slug));
+        return $this->client->request('GET', '/v1/templates/' . Client::safePathSegment($slug, 'slug'));
     }
 
     /**
@@ -50,6 +50,6 @@ final class Templates
      */
     public function delete(string $slug): array
     {
-        return $this->client->request('DELETE', '/v1/templates/' . rawurlencode($slug));
+        return $this->client->request('DELETE', '/v1/templates/' . Client::safePathSegment($slug, 'slug'));
     }
 }
