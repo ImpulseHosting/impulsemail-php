@@ -105,4 +105,35 @@ final class Domains
     {
         return $this->client->request('DELETE', '/v1/domains/' . Client::safeDomain($domain) . '/bimi');
     }
+
+    /**
+     * Fetch Hosted MTA-STS & TLS-RPT policy (`GET /v1/domains/{domain}/mtasts`).
+     *
+     * @return array<string, mixed>
+     */
+    public function mtastsGet(string $domain): array
+    {
+        return $this->client->request('GET', '/v1/domains/' . Client::safeDomain($domain) . '/mtasts');
+    }
+
+    /**
+     * Save Hosted MTA-STS & TLS-RPT policy (`PUT /v1/domains/{domain}/mtasts`).
+     *
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    public function mtastsSet(string $domain, array $body): array
+    {
+        return $this->client->request('PUT', '/v1/domains/' . Client::safeDomain($domain) . '/mtasts', $body);
+    }
+
+    /**
+     * Delete Hosted MTA-STS policy (`DELETE /v1/domains/{domain}/mtasts`).
+     *
+     * @return array<string, mixed>
+     */
+    public function mtastsDelete(string $domain): array
+    {
+        return $this->client->request('DELETE', '/v1/domains/' . Client::safeDomain($domain) . '/mtasts');
+    }
 }

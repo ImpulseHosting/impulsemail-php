@@ -11,7 +11,7 @@ use RuntimeException;
 final class Client
 {
     private const DEFAULT_TIMEOUT_MS = 30000;
-    private const SDK_USER_AGENT = 'impulsemail-php/0.2.0';
+    private const SDK_USER_AGENT = 'impulsemail-php/0.3.0';
 
     /** @var \WeakMap<object, string>|null Stored off-instance keyed by an empty token object so var_export()/serialize() never expose the key while __clone() can safely copy it. */
     private static ?\WeakMap $keyStore = null;

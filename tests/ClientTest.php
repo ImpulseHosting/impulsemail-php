@@ -447,7 +447,7 @@ final class ClientTest extends BaseTestCase
 
         // Domains
         $res = $client->domains->create('Example.COM.', 'oneclick');
-        $this->assertSame('impulsemail-php/0.2.0', $this->lastRequest['headers']['User-Agent']);
+        $this->assertSame('impulsemail-php/0.3.0', $this->lastRequest['headers']['User-Agent']);
         $this->assertSame('POST', $this->lastRequest['method']);
         $this->assertSame('https://mail.example.com/v1/domains', $this->lastRequest['url']);
         $this->assertSame(['domain' => 'example.com', 'list_unsub_mode' => 'oneclick'], $this->lastRequest['body']);
